@@ -309,13 +309,13 @@ CONVICTION_EMOJI = {
     "SPECULATIVE BUY": "⚡",
 }
 
-def print_report(result: dict):
+def print_report(result: dict, title: str = "AI STOCK RECOMMENDATIONS"):
     recs = result.get("recommendations", [])
     context = result.get("market_context", "")
     reviewed = result.get("stocks_reviewed", "?")
 
     print("\n" + "═" * 62)
-    print("  📈  AI STOCK RECOMMENDATIONS")
+    print(f"  📈  {title}")
     print(f"  Analyzed {reviewed} stocks  •  {datetime.now().strftime('%Y-%m-%d %H:%M')}")
     print("═" * 62)
 
