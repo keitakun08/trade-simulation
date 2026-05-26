@@ -14,6 +14,11 @@ for _arg in "$@"; do
     if [ "$_prev_arg" = "--mode" ]; then
         _MODE="$_arg"
     fi
+    case "$_arg" in
+        --mode=hidden) _MODE="hidden" ;;
+        --mode=benchmark) _MODE="benchmark" ;;
+        --mode=both) _MODE="both" ;;
+    esac
     _prev_arg="$_arg"
 done
 
@@ -36,7 +41,11 @@ fi
 
 source "$VENV_DIR/bin/activate"
 
-echo "Installing requirements..."
-pip install -q -r "$SCRIPT_DIR/requirements.txt"
+SENTINEL="$VENV_DIR/.deps_installed"
+if [ ! -f "$SENTINEL" ] || [ "$SCRIPT_DIR/requirements.txt" -nt "$SENTINEL" ]; then
+    echo "Installing requirements..."
+    pip install -q -r "$SCRIPT_DIR/requirements.txt"
+    touch "$SENTINEL"
+fi
 
 python "$SCRIPT_DIR/src/stock_advisor.py" "$@"
