@@ -9,6 +9,7 @@ fi
 
 # Parse --mode argument to determine if FMP key is needed
 _MODE="both"
+_prev_arg=""
 for _arg in "$@"; do
     if [ "$_prev_arg" = "--mode" ]; then
         _MODE="$_arg"
