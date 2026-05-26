@@ -22,7 +22,6 @@ import sys
 from datetime import datetime
 import yfinance as yf
 import anthropic
-import requests
 
 # ─────────────────────────────────────────────
 # BENCHMARK  (best-of-mainstream blue chips)
@@ -129,47 +128,58 @@ def fetch_all(tickers: list[str]) -> list[dict]:
 # FMP SCREENER
 # ─────────────────────────────────────────────
 
-# S&P 500 tickers to exclude from hidden gems
-_SP500_SAMPLE = {
-    "AAPL","MSFT","AMZN","NVDA","GOOGL","GOOG","META","TSLA","BRK-B","JPM",
-    "V","UNH","XOM","LLY","AVGO","JNJ","PG","MA","HD","MRK","COST","ABBV",
-    "CVX","PEP","KO","ADBE","WMT","BAC","CRM","TMO","ACN","MCD","CSCO","ABT",
-    "NFLX","AMD","TXN","DHR","NEE","INTC","PM","UPS","AMGN","RTX","QCOM",
-    "HON","IBM","SPGI","GS","CAT","BLK","INTU","DE","ELV","SBUX","AXP",
-    "NOW","GILD","MDLZ","C","PLD","REGN","ADI","VRTX","ISRG","SYK","MO",
-    "ZTS","GE","CB","CI","BKNG","BDX","MMM","AON","SO","DUK","PGR","TJX",
-    "BSX","LRCX","CME","EMR","ITW","APD","EQIX","MCO","SLB","WM","FIS","ICE",
-    "CL","EW","NOC","FCX","HUM","IDXX","WELL","WMB","VLO","MPC","NSC","PSA",
-    "TSM","AVGO",
-}
+# Broad universe of non-mainstream candidates across emerging sectors
+_CANDIDATE_UNIVERSE = [
+    # AI infrastructure (picks-and-shovels)
+    "ALAB", "CRDO", "SMCI", "NTAP", "VRT", "WDFC",
+    # Space & defense tech
+    "RKLB", "LUNR", "ASTS", "ACHR", "JOBY", "LILM",
+    # Nuclear & next-gen energy
+    "OKLO", "SMR", "BWXT", "UUUU", "LEU", "NNE",
+    # Quantum computing
+    "IONQ", "RGTI", "QUBT", "QBTS",
+    # AI drug discovery & biotech
+    "RXRX", "SDGR", "EXAI", "ABSI", "TMDX", "NTRA",
+    # Cancer / specialty biotech
+    "SMMT", "LEGN", "JANX", "KYMR", "RVMD", "AGEN",
+    # Fintech & payments infrastructure
+    "AFRM", "UPST", "DAVE", "NRDS", "OPEN", "HOOD",
+    # Cybersecurity (non-mainstream)
+    "ZTNA", "AMPX", "MNDT", "SAIC", "CACI", "KTOS",
+    # Climate tech & grid
+    "STEM", "FLUX", "AMPX", "SPWR", "ENVX", "AEYE",
+    # Consumer & retail disruptors
+    "HIMS", "DOCN", "RDFN", "BIRD", "RENT", "LOVE",
+    # Industrial & robotics
+    "NNDM", "VELO", "ROBO", "ACMR", "IPGP", "MKFG",
+    # Emerging markets / unique biz models
+    "DUOL", "APP", "CELH", "SOUN", "BBAI", "ARQQ",
+    # Healthcare services
+    "DOCS", "ALHC", "ACCD", "GDRX", "ONEM", "TALK",
+    # Semiconductors (non-S&P500)
+    "WOLF", "FORM", "PLAB", "ONTO", "COHU", "AEHR",
+]
 
 def screen_hidden_gems(limit: int = 40) -> list[str]:
-    """Screen for hidden gem candidates via FMP API."""
-    api_key = os.environ.get("FMP_API_KEY")
-    url = "https://financialmodelingprep.com/api/v3/stock-screener"
-    params = {
-        "marketCapMoreThan": 300_000_000,
-        "marketCapLowerThan": 15_000_000_000,
-        "revenueGrowthMoreThan": 20,
-        "exchange": "NASDAQ,NYSE",
-        "limit": limit * 2,
-        "apikey": api_key,
-    }
-    try:
-        resp = requests.get(url, params=params, timeout=15)
-        resp.raise_for_status()
-        data = resp.json()
-        if isinstance(data, dict) and "Error Message" in data:
-            print(f"  ❌ FMP API error: {data['Error Message']}")
-            sys.exit(1)
-        tickers = [
-            item["symbol"] for item in data
-            if item.get("symbol") and item["symbol"] not in _SP500_SAMPLE
-        ]
-        return tickers[:limit]
-    except requests.RequestException as e:
-        print(f"  ❌ FMP screener request failed: {e}")
-        sys.exit(1)
+    """Screen candidate universe via yfinance — filter by market cap and revenue growth."""
+    print("  Screening candidate universe with yfinance filters...")
+    qualified = []
+    total = len(_CANDIDATE_UNIVERSE)
+    for i, ticker in enumerate(_CANDIDATE_UNIVERSE, 1):
+        print(f"  [{i}/{total}] Screening {ticker}...", end="\r")
+        try:
+            info = yf.Ticker(ticker).info
+            market_cap = info.get("marketCap") or 0
+            rev_growth = info.get("revenueGrowth") or 0
+            # Filter: $300M–$15B market cap, any positive revenue growth
+            if 300_000_000 <= market_cap <= 15_000_000_000 and rev_growth > 0:
+                qualified.append(ticker)
+            if len(qualified) >= limit:
+                break
+        except Exception:
+            continue
+    print(" " * 60, end="\r")
+    return qualified[:limit]
 
 
 # ─────────────────────────────────────────────
@@ -396,12 +406,7 @@ def main():
 
     # ── Hidden gems pipeline ───────────────────────────────────────────────
     if args.mode in ("hidden", "both"):
-        if not os.environ.get("FMP_API_KEY"):
-            print("❌ Error: FMP_API_KEY is not set (required for hidden gems).")
-            print("   Get a free key at: https://financialmodelingprep.com/developer/docs")
-            print("   Run: export FMP_API_KEY='your-key'")
-            sys.exit(1)
-        print("\n🔎 Screening for hidden gems via FMP...")
+        print("\n🔎 Screening for hidden gems...")
         hidden_tickers = screen_hidden_gems(limit=40)
         print(f"  Found {len(hidden_tickers)} candidates. Fetching data...\n")
         hidden_data = fetch_all(hidden_tickers)
