@@ -126,6 +126,53 @@ def fetch_all(tickers: list[str]) -> list[dict]:
 
 
 # ─────────────────────────────────────────────
+# FMP SCREENER
+# ─────────────────────────────────────────────
+
+# S&P 500 tickers to exclude from hidden gems
+_SP500_SAMPLE = {
+    "AAPL","MSFT","AMZN","NVDA","GOOGL","GOOG","META","TSLA","BRK-B","JPM",
+    "V","UNH","XOM","LLY","AVGO","JNJ","PG","MA","HD","MRK","COST","ABBV",
+    "CVX","PEP","KO","ADBE","WMT","BAC","CRM","TMO","ACN","MCD","CSCO","ABT",
+    "NFLX","AMD","TXN","DHR","NEE","INTC","PM","UPS","AMGN","RTX","QCOM",
+    "HON","IBM","SPGI","GS","CAT","BLK","INTU","DE","ELV","SBUX","AXP",
+    "NOW","GILD","MDLZ","C","PLD","REGN","ADI","VRTX","ISRG","SYK","MO",
+    "ZTS","GE","CB","CI","BKNG","BDX","MMM","AON","SO","DUK","PGR","TJX",
+    "BSX","LRCX","CME","EMR","ITW","APD","EQIX","MCO","SLB","WM","FIS","ICE",
+    "CL","EW","NOC","FCX","HUM","IDXX","WELL","WMB","VLO","MPC","NSC","PSA",
+    "TSM","AVGO",
+}
+
+def screen_hidden_gems(limit: int = 40) -> list[str]:
+    """Screen for hidden gem candidates via FMP API."""
+    api_key = os.environ.get("FMP_API_KEY")
+    url = "https://financialmodelingprep.com/api/v3/stock-screener"
+    params = {
+        "marketCapMoreThan": 300_000_000,
+        "marketCapLowerThan": 15_000_000_000,
+        "revenueGrowthMoreThan": 20,
+        "exchange": "NASDAQ,NYSE",
+        "limit": limit * 2,
+        "apikey": api_key,
+    }
+    try:
+        resp = requests.get(url, params=params, timeout=15)
+        resp.raise_for_status()
+        data = resp.json()
+        if isinstance(data, dict) and "Error Message" in data:
+            print(f"  ❌ FMP API error: {data['Error Message']}")
+            sys.exit(1)
+        tickers = [
+            item["symbol"] for item in data
+            if item.get("symbol") and item["symbol"] not in _SP500_SAMPLE
+        ]
+        return tickers[:limit]
+    except requests.RequestException as e:
+        print(f"  ❌ FMP screener request failed: {e}")
+        sys.exit(1)
+
+
+# ─────────────────────────────────────────────
 # CLAUDE ANALYSIS
 # ─────────────────────────────────────────────
 
