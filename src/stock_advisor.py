@@ -1,0 +1,312 @@
+"""
+stock_advisor.py
+────────────────
+AI-powered stock recommendation tool using Claude + Yahoo Finance.
+
+Usage:
+    python stock_advisor.py                  # Scan default watchlist
+    python stock_advisor.py --tickers AAPL MSFT NVDA  # Custom tickers
+    python stock_advisor.py --top 5          # Show top N picks (default: 5)
+
+Requirements:
+    pip install yfinance anthropic
+
+Set your API key:
+    export ANTHROPIC_API_KEY="sk-ant-..."
+"""
+
+import argparse
+import os
+import json
+import sys
+from datetime import datetime
+import yfinance as yf
+import anthropic
+
+# ─────────────────────────────────────────────
+# DEFAULT WATCHLIST  (diversified, ~20 stocks)
+# ─────────────────────────────────────────────
+DEFAULT_WATCHLIST = [
+    # Tech & AI
+    "NVDA", "MSFT", "GOOGL", "META", "AAPL",
+    # Semiconductors
+    "AMD", "TSM", "AVGO",
+    # Finance
+    "JPM", "V", "BRK-B",
+    # Healthcare
+    "LLY", "UNH", "JNJ",
+    # Energy
+    "XOM", "NEE",
+    # Consumer
+    "AMZN", "COST", "WMT",
+    # Industrial
+    "CAT",
+]
+
+
+# ─────────────────────────────────────────────
+# DATA FETCHING
+# ─────────────────────────────────────────────
+
+def fetch_stock_data(ticker: str) -> dict:
+    """Fetch key fundamentals and recent news for a single ticker."""
+    try:
+        stock = yf.Ticker(ticker)
+        info = stock.info
+
+        # Price & valuation
+        current_price = info.get("currentPrice") or info.get("regularMarketPrice")
+        target_price  = info.get("targetMeanPrice")
+        upside = None
+        if current_price and target_price:
+            upside = round((target_price - current_price) / current_price * 100, 1)
+
+        # Earnings
+        eps_trailing = info.get("trailingEps")
+        eps_forward  = info.get("forwardEps")
+        earnings_growth = info.get("earningsGrowth")
+        revenue_growth  = info.get("revenueGrowth")
+
+        # Analyst sentiment
+        recommendation = info.get("recommendationKey", "n/a").upper()
+        num_analysts   = info.get("numberOfAnalystOpinions", 0)
+
+        # Momentum
+        week52_high = info.get("fiftyTwoWeekHigh")
+        week52_low  = info.get("fiftyTwoWeekLow")
+        price_vs_52high = None
+        if current_price and week52_high:
+            price_vs_52high = round((current_price - week52_high) / week52_high * 100, 1)
+
+        # Recent news headlines (up to 5)
+        news_items = stock.news or []
+        headlines = []
+        for n in news_items[:5]:
+            content = n.get("content", {})
+            title = content.get("title") if isinstance(content, dict) else n.get("title", "")
+            if title:
+                headlines.append(title)
+
+        # Upcoming earnings date
+        try:
+            cal = stock.calendar
+            next_earnings = None
+            if cal is not None and not cal.empty:
+                if "Earnings Date" in cal.index:
+                    val = cal.loc["Earnings Date"]
+                    next_earnings = str(val.iloc[0]) if hasattr(val, "iloc") else str(val)
+        except Exception:
+            next_earnings = None
+
+        return {
+            "ticker": ticker,
+            "name": info.get("shortName", ticker),
+            "sector": info.get("sector", "Unknown"),
+            "current_price": current_price,
+            "analyst_target": target_price,
+            "analyst_upside_pct": upside,
+            "analyst_recommendation": recommendation,
+            "num_analysts": num_analysts,
+            "eps_trailing": eps_trailing,
+            "eps_forward": eps_forward,
+            "earnings_growth_yoy": earnings_growth,
+            "revenue_growth_yoy": revenue_growth,
+            "pe_forward": info.get("forwardPE"),
+            "pe_trailing": info.get("trailingPE"),
+            "market_cap_b": round(info.get("marketCap", 0) / 1e9, 1) if info.get("marketCap") else None,
+            "pct_from_52w_high": price_vs_52high,
+            "week52_low": week52_low,
+            "week52_high": week52_high,
+            "next_earnings_date": next_earnings,
+            "recent_headlines": headlines,
+            "error": None,
+        }
+
+    except Exception as e:
+        return {"ticker": ticker, "error": str(e)}
+
+
+def fetch_all(tickers: list[str]) -> list[dict]:
+    results = []
+    total = len(tickers)
+    for i, t in enumerate(tickers, 1):
+        print(f"  [{i}/{total}] Fetching {t}...", end="\r")
+        results.append(fetch_stock_data(t))
+    print(" " * 60, end="\r")  # clear line
+    return results
+
+
+# ─────────────────────────────────────────────
+# CLAUDE ANALYSIS
+# ─────────────────────────────────────────────
+
+SYSTEM_PROMPT = """You are an expert equity research analyst. Your job is to analyze a set of US stocks using the provided fundamental data and recent news, then rank them by their likelihood of price appreciation.
+
+You consider multiple time horizons:
+- Short-term (1–4 weeks): momentum, upcoming catalysts, news sentiment
+- Medium-term (1–3 months): earnings growth, analyst upgrades, sector trends
+- Long-term (6–12 months): valuation vs growth, competitive positioning, macro tailwinds
+
+For each recommended stock provide:
+1. A conviction rating: STRONG BUY / BUY / SPECULATIVE BUY
+2. Primary investment horizon
+3. Key bull case (2–3 bullet points)
+4. Key risks (1–2 bullet points)
+5. A concise one-sentence thesis
+
+At the end, provide a brief "Market Context" note about sector trends you observed.
+
+Be direct, specific, and honest. If the data is weak for a stock, say so.
+Do NOT recommend stocks just to fill a quota — only recommend ones with a genuinely strong case.
+
+Format your response as valid JSON with this structure:
+{
+  "recommendations": [
+    {
+      "rank": 1,
+      "ticker": "XXX",
+      "name": "Company Name",
+      "conviction": "STRONG BUY",
+      "horizon": "Medium-term",
+      "thesis": "One sentence.",
+      "bull_case": ["point 1", "point 2", "point 3"],
+      "risks": ["risk 1", "risk 2"],
+      "analyst_upside_pct": 12.5
+    }
+  ],
+  "market_context": "Brief paragraph about sector trends observed.",
+  "stocks_reviewed": 20,
+  "generated_at": "ISO timestamp"
+}"""
+
+
+def analyze_with_claude(stock_data: list[dict], top_n: int) -> dict:
+    """Send all stock data to Claude and get ranked recommendations."""
+    client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+
+    # Filter out errors and format for Claude
+    valid = [s for s in stock_data if not s.get("error")]
+    failed = [s["ticker"] for s in stock_data if s.get("error")]
+    if failed:
+        print(f"  ⚠️  Skipped (data unavailable): {', '.join(failed)}")
+
+    user_message = f"""Here is the latest fundamental and news data for {len(valid)} US stocks.
+Please analyze all of them and return your top {top_n} recommendations ranked by highest conviction.
+
+STOCK DATA:
+{json.dumps(valid, indent=2)}
+
+Return only valid JSON. No markdown, no preamble."""
+
+    print("  🤖 Claude is analyzing all stocks...\n")
+    response = client.messages.create(
+        model="claude-sonnet-4-20250514",
+        max_tokens=4000,
+        system=SYSTEM_PROMPT,
+        messages=[{"role": "user", "content": user_message}],
+    )
+
+    raw = response.content[0].text.strip()
+    # Strip markdown code fences if present
+    if raw.startswith("```"):
+        raw = raw.split("```")[1]
+        if raw.startswith("json"):
+            raw = raw[4:]
+    raw = raw.strip()
+
+    return json.loads(raw)
+
+
+# ─────────────────────────────────────────────
+# DISPLAY
+# ─────────────────────────────────────────────
+
+CONVICTION_EMOJI = {
+    "STRONG BUY": "🔥",
+    "BUY": "✅",
+    "SPECULATIVE BUY": "⚡",
+}
+
+def print_report(result: dict):
+    recs = result.get("recommendations", [])
+    context = result.get("market_context", "")
+    reviewed = result.get("stocks_reviewed", "?")
+
+    print("\n" + "═" * 62)
+    print("  📈  AI STOCK RECOMMENDATIONS")
+    print(f"  Analyzed {reviewed} stocks  •  {datetime.now().strftime('%Y-%m-%d %H:%M')}")
+    print("═" * 62)
+
+    for r in recs:
+        emoji = CONVICTION_EMOJI.get(r.get("conviction", ""), "📌")
+        upside = r.get("analyst_upside_pct")
+        upside_str = f"  |  Analyst upside: +{upside}%" if upside else ""
+        print(f"\n#{r['rank']}  {emoji}  {r['ticker']} — {r['name']}")
+        print(f"    {r['conviction']}  •  {r['horizon']}{upside_str}")
+        print(f"\n    💡 {r['thesis']}")
+        print("\n    Bull case:")
+        for b in r.get("bull_case", []):
+            print(f"      • {b}")
+        print("\n    Risks:")
+        for risk in r.get("risks", []):
+            print(f"      ⚠ {risk}")
+        print()
+
+    if context:
+        print("─" * 62)
+        print("📊 Market Context:")
+        # Word-wrap the context
+        words = context.split()
+        line = "  "
+        for w in words:
+            if len(line) + len(w) > 60:
+                print(line)
+                line = "  " + w + " "
+            else:
+                line += w + " "
+        if line.strip():
+            print(line)
+
+    print("\n" + "═" * 62)
+    print("⚠️  For informational purposes only. Not financial advice.")
+    print("   Always do your own research before investing.")
+    print("═" * 62 + "\n")
+
+
+def save_json(result: dict, path: str):
+    with open(path, "w") as f:
+        json.dump(result, f, indent=2)
+    print(f"  💾 Full analysis saved to: {path}")
+
+
+# ─────────────────────────────────────────────
+# MAIN
+# ─────────────────────────────────────────────
+
+def main():
+    parser = argparse.ArgumentParser(description="AI Stock Recommendation Tool")
+    parser.add_argument("--tickers", nargs="+", help="Custom list of tickers to analyze")
+    parser.add_argument("--top", type=int, default=5, help="Number of top picks to return (default: 5)")
+    parser.add_argument("--save", type=str, default=None, help="Save JSON output to file path")
+    args = parser.parse_args()
+
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        print("❌ Error: ANTHROPIC_API_KEY environment variable not set.")
+        print("   Run: export ANTHROPIC_API_KEY='sk-ant-...'")
+        sys.exit(1)
+
+    tickers = args.tickers or DEFAULT_WATCHLIST
+    print(f"\n🔍 Fetching data for {len(tickers)} stocks...")
+
+    stock_data = fetch_all(tickers)
+    result = analyze_with_claude(stock_data, top_n=args.top)
+    result["generated_at"] = datetime.now().isoformat()
+
+    print_report(result)
+
+    if args.save:
+        save_json(result, args.save)
+
+
+if __name__ == "__main__":
+    main()
