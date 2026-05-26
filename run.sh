@@ -7,6 +7,24 @@ if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
     exit 1
 fi
 
+# Parse --mode argument to determine if FMP key is needed
+_MODE="both"
+for _arg in "$@"; do
+    if [ "$_prev_arg" = "--mode" ]; then
+        _MODE="$_arg"
+    fi
+    _prev_arg="$_arg"
+done
+
+if [[ "$_MODE" == "hidden" || "$_MODE" == "both" ]]; then
+    if [ -z "${FMP_API_KEY:-}" ]; then
+        echo "❌ Error: FMP_API_KEY is not set (required for hidden gems mode)."
+        echo "   Get a free key at: https://financialmodelingprep.com/developer/docs"
+        echo "   Run: export FMP_API_KEY='your-key-here'"
+        exit 1
+    fi
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENV_DIR="$SCRIPT_DIR/venv"
 
