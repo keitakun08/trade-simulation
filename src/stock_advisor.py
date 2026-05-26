@@ -367,9 +367,15 @@ def save_json(result: dict, path: str):
 
 def main():
     parser = argparse.ArgumentParser(description="AI Stock Recommendation Tool")
-    parser.add_argument("--tickers", nargs="+", help="Custom list of tickers to analyze")
-    parser.add_argument("--top", type=int, default=5, help="Number of top picks to return (default: 5)")
+    parser.add_argument("--tickers", nargs="+", help="Custom tickers (bypasses both tiers)")
+    parser.add_argument("--top", type=int, default=5, help="Number of top picks per tier (default: 5)")
     parser.add_argument("--save", type=str, default=None, help="Save JSON output to file path")
+    parser.add_argument(
+        "--mode",
+        choices=["hidden", "benchmark", "both"],
+        default="both",
+        help="Which tier to run: hidden, benchmark, or both (default: both)",
+    )
     args = parser.parse_args()
 
     if not os.environ.get("ANTHROPIC_API_KEY"):
@@ -377,17 +383,43 @@ def main():
         print("   Run: export ANTHROPIC_API_KEY='sk-ant-...'")
         sys.exit(1)
 
-    tickers = args.tickers or BENCHMARK
-    print(f"\n🔍 Fetching data for {len(tickers)} stocks...")
+    # ── Custom tickers mode (bypasses tiers) ──────────────────────────────
+    if args.tickers:
+        print(f"\n🔍 Fetching data for {len(args.tickers)} custom stocks...")
+        stock_data = fetch_all(args.tickers)
+        result = analyze_with_claude(stock_data, top_n=args.top, tier="benchmark")
+        result["generated_at"] = datetime.now().isoformat()
+        print_report(result)
+        if args.save:
+            save_json(result, args.save)
+        return
 
-    stock_data = fetch_all(tickers)
-    result = analyze_with_claude(stock_data, top_n=args.top)
-    result["generated_at"] = datetime.now().isoformat()
+    # ── Hidden gems pipeline ───────────────────────────────────────────────
+    if args.mode in ("hidden", "both"):
+        if not os.environ.get("FMP_API_KEY"):
+            print("❌ Error: FMP_API_KEY is not set (required for hidden gems).")
+            print("   Get a free key at: https://financialmodelingprep.com/developer/docs")
+            print("   Run: export FMP_API_KEY='your-key'")
+            sys.exit(1)
+        print("\n🔎 Screening for hidden gems via FMP...")
+        hidden_tickers = screen_hidden_gems(limit=40)
+        print(f"  Found {len(hidden_tickers)} candidates. Fetching data...\n")
+        hidden_data = fetch_all(hidden_tickers)
+        hidden_result = analyze_with_claude(hidden_data, top_n=args.top, tier="hidden")
+        hidden_result["generated_at"] = datetime.now().isoformat()
+        print_report(hidden_result, title="HIDDEN GEMS — UNDISCOVERED PICKS")
+        if args.save:
+            save_json(hidden_result, args.save.replace(".json", "_hidden.json"))
 
-    print_report(result)
-
-    if args.save:
-        save_json(result, args.save)
+    # ── Benchmark pipeline ─────────────────────────────────────────────────
+    if args.mode in ("benchmark", "both"):
+        print(f"\n🔍 Fetching data for {len(BENCHMARK)} benchmark stocks...")
+        bench_data = fetch_all(BENCHMARK)
+        bench_result = analyze_with_claude(bench_data, top_n=args.top, tier="benchmark")
+        bench_result["generated_at"] = datetime.now().isoformat()
+        print_report(bench_result, title="BENCHMARK — BEST OF MAINSTREAM")
+        if args.save:
+            save_json(bench_result, args.save.replace(".json", "_benchmark.json"))
 
 
 if __name__ == "__main__":
