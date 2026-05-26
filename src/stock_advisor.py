@@ -22,25 +22,14 @@ import sys
 from datetime import datetime
 import yfinance as yf
 import anthropic
+import requests
 
 # ─────────────────────────────────────────────
-# DEFAULT WATCHLIST  (diversified, ~20 stocks)
+# BENCHMARK  (best-of-mainstream blue chips)
 # ─────────────────────────────────────────────
-DEFAULT_WATCHLIST = [
-    # Tech & AI
-    "NVDA", "MSFT", "GOOGL", "META", "AAPL",
-    # Semiconductors
-    "AMD", "TSM", "AVGO",
-    # Finance
-    "JPM", "V", "BRK-B",
-    # Healthcare
-    "LLY", "UNH", "JNJ",
-    # Energy
-    "XOM", "NEE",
-    # Consumer
-    "AMZN", "COST", "WMT",
-    # Industrial
-    "CAT",
+BENCHMARK = [
+    "NVDA", "MSFT", "GOOGL", "META", "AMZN",
+    "AVGO", "TSM", "LLY", "JPM", "COST",
 ]
 
 
@@ -294,7 +283,7 @@ def main():
         print("   Run: export ANTHROPIC_API_KEY='sk-ant-...'")
         sys.exit(1)
 
-    tickers = args.tickers or DEFAULT_WATCHLIST
+    tickers = args.tickers or BENCHMARK
     print(f"\n🔍 Fetching data for {len(tickers)} stocks...")
 
     stock_data = fetch_all(tickers)
