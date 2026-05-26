@@ -184,7 +184,6 @@ def analyze_with_claude(stock_data: list[dict], top_n: int) -> dict:
     """Send all stock data to Claude and get ranked recommendations."""
     client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
 
-    # Filter out errors and format for Claude
     valid = [s for s in stock_data if not s.get("error")]
     failed = [s["ticker"] for s in stock_data if s.get("error")]
     if failed:
@@ -200,7 +199,7 @@ Return only valid JSON. No markdown, no preamble."""
 
     print("  🤖 Claude is analyzing all stocks...\n")
     response = client.messages.create(
-        model="claude-sonnet-4-20250514",
+        model="claude-sonnet-4-6",
         max_tokens=4000,
         system=SYSTEM_PROMPT,
         messages=[{"role": "user", "content": user_message}],
