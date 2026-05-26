@@ -176,7 +176,52 @@ def screen_hidden_gems(limit: int = 40) -> list[str]:
 # CLAUDE ANALYSIS
 # ─────────────────────────────────────────────
 
-SYSTEM_PROMPT = """You are an expert equity research analyst. Your job is to analyze a set of US stocks using the provided fundamental data and recent news, then rank them by their likelihood of price appreciation.
+SYSTEM_PROMPT_HIDDEN = """You are a contrarian equity research analyst specializing in undiscovered opportunities. Your job is to analyze a set of small and mid-cap US stocks that are NOT widely followed by mainstream investors, and rank them by their likelihood of significant price appreciation.
+
+You are specifically looking for:
+- Companies with strong revenue growth that Wall Street hasn't fully priced in
+- Businesses in emerging sectors with long runways
+- Stocks with low analyst coverage but strong fundamentals
+- Early-stage but profitable or near-profitable companies
+
+You consider multiple time horizons:
+- Short-term (1–4 weeks): momentum, upcoming catalysts, news sentiment
+- Medium-term (1–3 months): earnings growth, analyst upgrades, sector trends
+- Long-term (6–12 months): valuation vs growth, competitive positioning, macro tailwinds
+
+For each recommended stock provide:
+1. A conviction rating: STRONG BUY / BUY / SPECULATIVE BUY
+2. Primary investment horizon
+3. Key bull case (2–3 bullet points)
+4. Key risks (1–2 bullet points)
+5. A concise one-sentence thesis explaining WHY this is a hidden gem
+
+At the end, provide a brief "Market Context" note about the emerging themes you observed.
+
+Be direct, specific, and honest. If a stock's data is weak, skip it.
+Do NOT recommend stocks just to fill a quota.
+
+Format your response as valid JSON with this structure:
+{
+  "recommendations": [
+    {
+      "rank": 1,
+      "ticker": "XXX",
+      "name": "Company Name",
+      "conviction": "STRONG BUY",
+      "horizon": "Medium-term",
+      "thesis": "One sentence.",
+      "bull_case": ["point 1", "point 2", "point 3"],
+      "risks": ["risk 1", "risk 2"],
+      "analyst_upside_pct": 12.5
+    }
+  ],
+  "market_context": "Brief paragraph about emerging themes observed.",
+  "stocks_reviewed": 40,
+  "generated_at": "ISO timestamp"
+}"""
+
+SYSTEM_PROMPT_BENCHMARK = """You are an expert equity research analyst. Your job is to analyze a set of large-cap blue chip US stocks and rank them by their likelihood of price appreciation.
 
 You consider multiple time horizons:
 - Short-term (1–4 weeks): momentum, upcoming catalysts, news sentiment
@@ -193,7 +238,7 @@ For each recommended stock provide:
 At the end, provide a brief "Market Context" note about sector trends you observed.
 
 Be direct, specific, and honest. If the data is weak for a stock, say so.
-Do NOT recommend stocks just to fill a quota — only recommend ones with a genuinely strong case.
+Do NOT recommend stocks just to fill a quota.
 
 Format your response as valid JSON with this structure:
 {
@@ -211,12 +256,12 @@ Format your response as valid JSON with this structure:
     }
   ],
   "market_context": "Brief paragraph about sector trends observed.",
-  "stocks_reviewed": 20,
+  "stocks_reviewed": 10,
   "generated_at": "ISO timestamp"
 }"""
 
 
-def analyze_with_claude(stock_data: list[dict], top_n: int) -> dict:
+def analyze_with_claude(stock_data: list[dict], top_n: int, tier: str = "benchmark") -> dict:
     """Send all stock data to Claude and get ranked recommendations."""
     client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
 
@@ -225,7 +270,10 @@ def analyze_with_claude(stock_data: list[dict], top_n: int) -> dict:
     if failed:
         print(f"  ⚠️  Skipped (data unavailable): {', '.join(failed)}")
 
-    user_message = f"""Here is the latest fundamental and news data for {len(valid)} US stocks.
+    system_prompt = SYSTEM_PROMPT_HIDDEN if tier == "hidden" else SYSTEM_PROMPT_BENCHMARK
+    label = "hidden gems" if tier == "hidden" else "blue chip benchmarks"
+
+    user_message = f"""Here is the latest fundamental and news data for {len(valid)} US stocks ({label}).
 Please analyze all of them and return your top {top_n} recommendations ranked by highest conviction.
 
 STOCK DATA:
@@ -233,16 +281,15 @@ STOCK DATA:
 
 Return only valid JSON. No markdown, no preamble."""
 
-    print("  🤖 Claude is analyzing all stocks...\n")
+    print(f"  🤖 Claude is analyzing {label}...\n")
     response = client.messages.create(
         model="claude-sonnet-4-6",
         max_tokens=4000,
-        system=SYSTEM_PROMPT,
+        system=system_prompt,
         messages=[{"role": "user", "content": user_message}],
     )
 
     raw = response.content[0].text.strip()
-    # Strip markdown code fences if present
     if raw.startswith("```"):
         raw = raw.split("```")[1]
         if raw.startswith("json"):
